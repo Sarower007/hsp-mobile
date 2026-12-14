@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>উপবৃত্তি — মোবাইল স্ক্যান</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font: 16px system-ui, "Noto Sans Bengali", sans-serif; margin: 0; background: #f4f5f7; color: #1d2330; }
+  header { background: #0b6e4f; color: #fff; padding: 12px; font-weight: 600; }
+  section { background: #fff; margin: 10px; padding: 12px; border-radius: 12px; box-shadow: 0 1px 3px #0001; }
+  button, label.btn { display: block; width: 100%; font-size: 18px; padding: 14px; margin: 8px 0; border: 0; border-radius: 10px;
+    background: #0b6e4f; color: #fff; text-align: center; cursor: pointer; }
+  .g { background: #e3e7ee !important; color: #1d2330 !important; }
+  button:disabled { opacity: .4; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .thumbs div { position: relative; }
+  .thumbs img { width: 84px; height: 110px; object-fit: cover; border-radius: 8px; border: 1px solid #ccc; }
+  .thumbs span { position: absolute; top: -8px; right: -8px; background: #b00020; color: #fff; border-radius: 50%;
+    width: 26px; height: 26px; text-align: center; line-height: 26px; }
+  .ok { color: #0b6e4f; } .err { color: #b00020; } .muted { color: #777; font-size: 14px; }
+  #log div { padding: 4px 0; border-bottom: 1px solid #eef0f3; font-size: 14px; }
+</style></head>
+<body>
+<header>📱 উপবৃত্তি — মোবাইল স্ক্যান <span id="count" style="float:right"></span></header>
+<section>
+  <div id="status" class="muted">⏳ কম্পিউটারের সাথে যুক্ত হচ্ছি...</div>
+</section>
+<section id="work" hidden>
+  <b>একজন শিক্ষার্থীর সব কাগজ</b>
+  <div class="muted">ফরমের সব পাতা + জন্ম নিবন্ধন + পিতা/মাতার NID। সোজা করে, আলোতে, পুরো পাতা ফ্রেমে রেখে তুলুন।</div>
+  <label class="btn">📷 ছবি তুলুন<input type="file" id="cam" accept="image/*" capture="environment" hidden></label>
+  <label class="btn g">🖼 গ্যালারি থেকে<input type="file" id="gal" accept="image/*" multiple hidden></label>
+  <div class="thumbs" id="thumbs"></div>
+  <button id="send" disabled>✔ এই শিক্ষার্থী শেষ — পাঠান</button>
+</section>
+<section>
+  <b>পাঠানো হয়েছে</b>
+  <div id="log"><span class="muted">এখনো কিছু না।</span></div>
+</section>
+<script src="peer.js"></script>
+<script>
+// The QR code on the computer opens this page as .../#<computer id>.<key>. Photos go straight to the
+// computer's extension over WebRTC; the PeerJS server only introduces the two devices. Nothing is stored here.
+const $ = id => document.getElementById(id);
+const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
+const [peerId, key] = location.hash.slice(1).split(".");
+let conn = null, photos = [], sent = 0, waiting = {};
+
+function status(t, cls = "muted") { $("status").className = cls; $("status").textContent = t; }
+function log(html, ref) {  // a line with a ref is replaced when the computer answers for it
+  $("log").querySelector(".muted:only-child")?.remove();
+  const old = ref && document.getElementById("r" + ref);
+  if (old) old.innerHTML = html; else $("log").insertAdjacentHTML("afterbegin", `<div${ref ? ` id="r${ref}"` : ""}>${html}</div>`);
+}
+
+function options() {  // ?ps=host:port/path for a self-hosted PeerJS server
+  const ps = new URLSearchParams(location.search).get("ps");
+  if (!ps) return { debug: 0 };
+  const [hp, ...path] = ps.split("/"); const [host, port] = hp.split(":");
+  return { host, port: +port || 443, path: "/" + path.join("/"), secure: (+port || 443) === 443, debug: 0 };
+}
+
+function connect() {
+  if (!peerId || !key) { status("কম্পিউটারের এক্সটেনশনে \"📱 QR কোড দেখান\" চেপে সেই QR কোড স্ক্যান করুন।", "err"); return; }
+  const me = new PeerLib.Peer(undefined, options());
+  me.on("error", e => { status("✖ যুক্ত হতে পারিনি (" + e.type + ")। কম্পিউটারে এক্সটেনশনের ট্যাব খোলা আছে তো? ৫ সেকেন্ড পরে আবার চেষ্টা করছি।", "err"); setTimeout(() => { me.destroy(); connect(); }, 5000); });
+  me.on("open", () => {
+    conn = me.connect(peerId, { reliable: true });
+    conn.on("open", () => conn.send({ k: key, type: "hello" }));
+    conn.on("data", d => {
+      if (d.type === "hello") {
+        $("work").hidden = false;
+        status(d.ok ? "✔ কম্পিউটারের সাথে যুক্ত। ছবি তুলুন।" : "✔ যুক্ত, কিন্তু কম্পিউটারে AI-এর API key দেওয়া নেই (⚙)।", d.ok ? "ok" : "err");
+      }
+      if (d.type === "ok" && waiting[d.ref]) { sent++; $("count").textContent = bn(sent) + " জন"; log(`✔ ${bn(waiting[d.ref])}টি ছবি পৌঁছেছে — কম্পিউটারে পড়া হচ্ছে`, d.ref); delete waiting[d.ref]; }
+      if (d.type === "error") { log(`<span class="err">✖ ${d.msg}</span>`, d.ref); delete waiting[d.ref]; }
+    });
+    conn.on("close", () => { status("সংযোগ বিচ্ছিন্ন। আবার যুক্ত হচ্ছি...", "err"); $("send").disabled = true; setTimeout(() => { me.destroy(); connect(); }, 2000); });
+  });
+}
+
+function shrink(file) {  // max 2000px JPEG, like the extension
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, 2000 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas"); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src);
+      res(c.toDataURL("image/jpeg", 0.85));
+    };
+    img.onerror = rej; img.src = URL.createObjectURL(file);
+  });
+}
+async function add(files) { for (const f of files) photos.push(await shrink(f)); draw(); }
+function draw() {
+  $("thumbs").innerHTML = photos.map((p, i) => `<div><img src="${p}"><span data-i="${i}">✕</span></div>`).join("");
+  $("send").disabled = !photos.length || !conn?.open;
+  $("send").textContent = photos.length ? `✔ এই শিক্ষার্থী শেষ — ${bn(photos.length)}টি ছবি পাঠান` : "✔ এই শিক্ষার্থী শেষ — পাঠান";
+}
+$("thumbs").onclick = e => { const i = e.target.dataset.i; if (i !== undefined) { photos.splice(+i, 1); draw(); } };
+$("cam").onchange = e => { add([...e.target.files]); e.target.value = ""; };
+$("gal").onchange = e => { add([...e.target.files]); e.target.value = ""; };
+$("send").onclick = () => {
+  if (!conn?.open || !photos.length) return;
+  const ref = Date.now().toString(36);
+  waiting[ref] = photos.length;
+  conn.send({ k: key, type: "student", ref, images: photos });
+  log(`⏳ ${bn(photos.length)}টি ছবি পাঠাচ্ছি...`, ref);
+  photos = []; draw();
+};
+connect();
+</script>
+</body></html>
