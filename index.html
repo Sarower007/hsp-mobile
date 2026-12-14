@@ -7,6 +7,7 @@
 <style>
   :root { --g: #0b6e4f; --g2: #e7f4ee; --r: #b00020; --r2: #fdecee; --y: #8a6100; --y2: #fff6dc; --ink: #1d2330; --mut: #667085; --bg: #f2f4f7; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
   body { font: 16px/1.5 system-ui, "Noto Sans Bengali", "Hind Siliguri", sans-serif; margin: 0; background: var(--bg); color: var(--ink);
     padding-bottom: env(safe-area-inset-bottom); }
   header { background: linear-gradient(135deg, #0b6e4f, #13896a); color: #fff; padding: 14px 16px; position: sticky; top: 0; z-index: 5;
@@ -46,6 +47,23 @@
   a { color: var(--g); } code { background: #eef1f5; border-radius: 4px; padding: 0 4px; font-size: 14px; }
   .tips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; font-size: 14px; }
   .tips div { background: #f7f8fa; border-radius: 8px; padding: 8px; }
+  .cam { position: relative; background: #000; border-radius: 12px; overflow: hidden; margin-top: 10px; aspect-ratio: 3/4; }
+  .cam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cam .frame { position: absolute; inset: 5% 7%; border: 3px dashed #ffffffaa; border-radius: 10px; transition: border-color .2s; }
+  .cam.steady .frame { border-color: #3ddc97; border-style: solid; }
+  .cam .hud { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 12px; background: linear-gradient(transparent, #000c);
+    color: #fff; font-size: 17px; font-weight: 600; text-align: center; }
+  .cam .meter { position: absolute; left: 0; top: 0; height: 6px; background: #3ddc97; width: 0; transition: width .2s linear; }
+  .cam .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .3s; }
+  .cam .flash.on { opacity: .85; transition: none; }
+  .say { margin-top: 10px; padding: 12px; border-radius: 10px; background: #1d2330; color: #fff; font-size: 17px; font-weight: 600; text-align: center; }
+  .say.err { background: var(--r); }
+  .who { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--g2); color: var(--g); font-weight: 600; }
+  .who.warn { background: var(--r2); color: var(--r); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chips span { border-radius: 99px; padding: 3px 10px; background: #eef1f5; color: var(--mut); font-size: 14px; }
+  .chips span.got { background: var(--g); color: #fff; }
+  .or { text-align: center; color: var(--mut); font-size: 14px; margin: 14px 0 0; }
   #viewer { position: fixed; inset: 0; background: #000e; z-index: 9; display: flex; align-items: center; justify-content: center; }
   #viewer[hidden] { display: none; }
   #viewer img { max-width: 100%; max-height: 100%; }
@@ -78,14 +96,32 @@
   <section id="work" hidden>
     <h2>একজন শিক্ষার্থীর সব কাগজ</h2>
     <p class="muted">ফরমের সব পাতা + জন্ম নিবন্ধন + পিতা/মাতার NID। প্রতিটা ছবি তোলার সাথে সাথে কম্পিউটারে গিয়ে পড়া শুরু হয় — প্রতিটা ছবির নিচে দেখাবে কী পড়া গেল।</p>
-    <div class="tips"><div>☀ আলোতে তুলুন, ছায়া ছাড়া</div><div>📐 পাতা সোজা রাখুন</div><div>🔲 পুরো পাতা ফ্রেমে</div><div>🔍 ঝাপসা হলে আবার তুলুন</div></div>
+    <button class="btn" id="camOn">📹 লাইভ ক্যামেরা চালু করুন</button>
+    <div id="camBox" hidden>
+      <div class="cam" id="camView"><video id="video" playsinline muted autoplay></video><div class="frame"></div>
+        <div class="meter" id="meter"></div><div class="flash" id="flash"></div><div class="hud" id="hud">পাতা ফ্রেমের ভেতরে ধরুন</div></div>
+      <div class="row">
+        <button class="btn" id="shoot">📸 এখনই তুলুন</button>
+        <button class="btn g" id="redo">↻ আবার</button>
+      </div>
+      <div class="row">
+        <button class="btn g" id="nextPage">➡ পরের পাতা</button>
+        <button class="btn g" id="camOff">✕ ক্যামেরা বন্ধ</button>
+      </div>
+      <p class="muted">পাতা ফ্রেমে ধরে ১ সেকেন্ড স্থির রাখলে নিজে ছবি ওঠে (সবুজ দাগ ভরে গেলে)। তারপর পরের পাতা ধরুন।
+        "↻ আবার" = শেষ ছবিটা বাদ দিয়ে আবার তোলা। "➡ পরের পাতা" = নিজে না উঠলে আবার চালু করা।</p>
+    </div>
+    <div class="say" id="say" hidden></div>
+    <div class="who" id="who" hidden></div>
+    <div class="chips" id="chips"></div>
+    <div class="tips"><div>☀ আলোতে, ছায়া ছাড়া</div><div>📐 পাতা সোজা রাখুন</div><div>🔲 পুরো পাতা ফ্রেমে</div><div>🔍 ঝাপসা হলে ↻ আবার</div></div>
     <div class="row">
-      <label class="btn">📷 ছবি তুলুন<input type="file" id="cam" accept="image/*" capture="environment" hidden></label>
+      <label class="btn g">📷 ছবি তুলুন<input type="file" id="cam" accept="image/*" capture="environment" hidden></label>
       <label class="btn g">🖼 গ্যালারি<input type="file" id="gal" accept="image/*" multiple hidden></label>
     </div>
     <div class="thumbs" id="thumbs"></div>
     <div class="empty" id="empty">এখনো কোনো ছবি তোলা হয়নি</div>
-    <button class="btn" id="send" disabled>✔ এই শিক্ষার্থী শেষ — পাঠান</button>
+    <button class="btn" id="send" disabled>✔ এই শিক্ষার্থী শেষ — পরের শিক্ষার্থী</button>
   </section>
 
   <section>
@@ -148,6 +184,7 @@ function onData(d) {
   if (d.type === "hello") {
     $("work").hidden = false;
     live = d.v >= 2;
+    if (live && localStorage.cam === "1" && !stream) camOn();
     status(d.ok ? "কম্পিউটারের সাথে যুক্ত। ছবি তুলুন।" : "যুক্ত, কিন্তু কম্পিউটারে AI-এর সেটিংস দেওয়া নেই — এক্সটেনশনের ⚙ সেটিংসে দিন।", d.ok ? "ok" : "err");
     photos.forEach(sendPage);  // again after a reconnect: the computer answers at once, or reads them if its tab was reloaded
     draw(); return;
@@ -155,8 +192,11 @@ function onData(d) {
   const p = d.sid === sid && d.pid && page(d.pid);
   if (p) {  // one photo, read on its own as soon as it arrived
     if (d.type === "pageProgress" && p.state !== "done") Object.assign(p, { state: "reading", text: d.text });
-    if (d.type === "pageDone") Object.assign(p, { state: "done", text: d.text });
-    if (d.type === "pageError") Object.assign(p, { state: "error", text: d.msg });
+    if (d.type === "pageDone") {
+      Object.assign(p, { state: "done", text: d.text, page: d.page || "", name: d.name || "", roll: d.roll || "" });
+      beep(2); say(afterRead(p));
+    }
+    if (d.type === "pageError") { Object.assign(p, { state: "error", text: d.msg }); beep(3); say("✖ এই পাতা পড়া যায়নি — ছবির নিচে ↻ আবার পড়ুন, বা ছবি মুছে আবার তুলুন", "err"); }
     return draw();
   }
   if (d.type === "ok" && waiting[d.ref]) { sent++; log(`✔ ${bn(waiting[d.ref])}টি ছবি পৌঁছেছে — কম্পিউটারে মেলানো হচ্ছে`, d.ref); delete waiting[d.ref]; draw(); }
@@ -206,6 +246,28 @@ function draw() {
   $("send").disabled = !photos.length || !!busy || !conn?.open;
   $("send").textContent = photos.length ? `✔ এই শিক্ষার্থী শেষ — ${bn(photos.length)}টি ছবি পাঠান` : "✔ এই শিক্ষার্থী শেষ — পাঠান";
   $("count").hidden = !sent; $("count").textContent = bn(sent) + " জন পাঠানো";
+  drawWho();
+}
+// which pages of this student are already read, and whose they are
+const KINDS = [["1", "পাতা ১"], ["2", "পাতা ২"], ["3", "পাতা ৩"], ["4", "পাতা ৪"], ["5", "পাতা ৫"], ["birth", "জন্ম নিবন্ধন"], ["nid", "NID"]];
+const got = () => new Set(photos.flatMap(p => String(p.page || "").split(/[,\s]+/)).filter(Boolean));
+function drawWho() {
+  const g = got(), names = [...new Set(photos.map(p => p.name).filter(Boolean))];
+  $("chips").innerHTML = photos.length ? KINDS.map(([k, t]) => `<span class="${g.has(k) ? "got" : ""}">${g.has(k) ? "✔ " : ""}${t}</span>`).join("") : "";
+  const first = photos.find(p => p.name);
+  $("who").hidden = !first;
+  if (!first) return;
+  const other = names.length > 1 && names.find(n => !same(n, first.name));
+  $("who").className = "who" + (other ? " warn" : "");
+  $("who").textContent = other ? `⚠ অন্য শিক্ষার্থীর পাতা মনে হচ্ছে: "${first.name}" আর "${other}" — ভুল পাতাটা ✕ দিয়ে মুছুন`
+    : `👤 ${first.name}${photos.find(p => p.roll) ? ", রোল " + bn(photos.find(p => p.roll).roll) : ""}`;
+}
+const same = (a, b) => a.replace(/\s/g, "").slice(0, 4) === b.replace(/\s/g, "").slice(0, 4);  // names read from different pages differ a little
+function afterRead(p) {
+  const g = got(), left = ["1", "2", "3", "4", "5"].filter(k => !g.has(k));
+  const what = String(p.page || "").split(/[,\s]+/).map(k => (KINDS.find(x => x[0] === k) || [])[1]).filter(Boolean).join(" + ") || "পাতা";
+  if (!left.length) return `✔ ${what} পড়া হয়েছে · ৫টি পাতাই হয়েছে! জন্ম নিবন্ধন/NID থাকলে ধরুন, নইলে নিচে ✔ শেষ`;
+  return `✔ ${what} পড়া হয়েছে · এবার ${left.map(k => "পাতা " + bn(k)).slice(0, 1)} ধরুন`;
 }
 $("thumbs").onclick = e => {
   const t = e.target.dataset;
@@ -229,7 +291,93 @@ $("send").onclick = () => {
   } else send({ type: "student", ref: sid, images: photos.map(p => p.src) });
   log(`⏳ ${bn(photos.length)}টি ছবি — শেষ করছি...`, sid);
   photos = []; sid = ""; draw(); scrollTo({ top: 0, behavior: "smooth" });
+  arm(); say("✔ পাঠানো হয়েছে · এবার পরের শিক্ষার্থীর পাতা ১ ধরুন");
 };
+// ================= 📹 live camera: a page held still in the frame is photographed by itself =================
+let stream = null, track = null, loop = 0, prev = null, lastShot = null, armed = true, steadyMs = 0, shooting = false;
+const STEP = 200, HOLD = 1200;  // ms between checks; how long the page must stay still
+const small = document.createElement("canvas"); small.width = 48; small.height = 64;
+const sctx = small.getContext("2d", { willReadFrequently: true });
+function hud(t) { $("hud").textContent = t; }
+function say(t, cls = "") { $("say").hidden = !t; $("say").className = "say " + cls; $("say").textContent = t; }
+function sample() {  // the frame as 48x64 grey values
+  sctx.drawImage($("video"), 0, 0, 48, 64);
+  const d = sctx.getImageData(0, 0, 48, 64).data, g = new Uint8Array(48 * 64);
+  for (let i = 0; i < g.length; i++) g[i] = (d[i * 4] * 3 + d[i * 4 + 1] * 6 + d[i * 4 + 2]) / 10;
+  return g;
+}
+const diff = (a, b) => { let t = 0; for (let i = 0; i < a.length; i++) t += Math.abs(a[i] - b[i]); return t / a.length; };
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+function edges(a) { let t = 0; for (let y = 0; y < 64; y++) for (let x = 1; x < 48; x++) t += Math.abs(a[y * 48 + x] - a[y * 48 + x - 1]); return t / (64 * 47); }
+function arm() { armed = true; steadyMs = 0; }
+async function camOn() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+  } catch (e) { alert("ক্যামেরা চালু করা গেল না: " + (e.name === "NotAllowedError" ? "অনুমতি দেওয়া হয়নি (ব্রাউজারের ঠিকানার পাশে 🔒 থেকে Camera Allow করুন)" : e.message)); return; }
+  track = stream.getVideoTracks()[0];
+  try { await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); } catch {}
+  $("video").srcObject = stream; await $("video").play().catch(() => {});
+  $("camBox").hidden = false; $("camOn").hidden = true; localStorage.cam = "1";
+  arm(); hud(photos.length ? "পরের পাতা ফ্রেমের ভেতরে ধরুন" : "পাতা ১ ফ্রেমের ভেতরে ধরুন"); wakeLock();
+  clearInterval(loop); loop = setInterval(tick, STEP);
+}
+function camOff() {
+  clearInterval(loop); stream?.getTracks().forEach(t => t.stop()); stream = track = null;
+  $("camBox").hidden = true; $("camOn").hidden = false; localStorage.cam = "0";
+}
+function tick() {
+  if (!stream || shooting || !$("video").videoWidth || !conn?.open) return;
+  const g = sample(), still = prev && diff(g, prev) < 3.5; prev = g;
+  if (!armed) {  // after a photo: wait until a different page is in the frame
+    if (lastShot && diff(g, lastShot) > 14) { arm(); hud("নতুন পাতা — স্থির রাখুন..."); }
+    return;
+  }
+  const paper = mean(g) > 80 && edges(g) > 4;  // bright, with writing on it
+  steadyMs = still && paper ? steadyMs + STEP : 0;
+  $("meter").style.width = Math.min(100, steadyMs / HOLD * 100) + "%";
+  $("camView").classList.toggle("steady", steadyMs > 0);
+  if (!paper) hud(mean(g) <= 80 ? "অন্ধকার — আলোতে ধরুন" : "পাতা ফ্রেমের ভেতরে ধরুন");
+  else if (steadyMs && steadyMs < HOLD) hud("স্থির রাখুন...");
+  if (steadyMs >= HOLD) shoot();
+}
+async function shoot() {
+  if (!stream || shooting) return;
+  shooting = true; armed = false; steadyMs = 0; $("meter").style.width = "0"; $("camView").classList.remove("steady");
+  $("flash").classList.add("on"); setTimeout(() => $("flash").classList.remove("on"), 60); beep(1);
+  try {
+    let blob = null;
+    if (window.ImageCapture) { try { blob = await new ImageCapture(track).takePhoto(); } catch {} }  // full camera resolution
+    if (!blob) {
+      const v = $("video"), c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext("2d").drawImage(v, 0, 0); blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
+    }
+    lastShot = sample();
+    hud(`📤 ছবি ${bn(photos.length + 1)} গেল — পড়া হচ্ছে · পরের পাতা ধরুন`);
+    await add([blob]);
+  } finally { shooting = false; }
+}
+function beep(n) {  // 1 = photo taken, 2 = read, 3 = problem
+  try {
+    navigator.vibrate?.(n === 3 ? [200, 100, 200] : n === 2 ? [60, 60, 60] : 80);
+    const a = beep.ctx ||= new AudioContext();
+    for (let i = 0; i < (n === 1 ? 1 : 2); i++) {
+      const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + i * 0.15;
+      o.frequency.value = n === 3 ? 330 : n === 2 ? 990 : 660; g.gain.setValueAtTime(0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      o.connect(g).connect(a.destination); o.start(t); o.stop(t + 0.13);
+    }
+  } catch {}
+}
+$("camOn").onclick = camOn; $("camOff").onclick = camOff;
+$("shoot").onclick = shoot;
+$("nextPage").onclick = () => { arm(); hud("পরের পাতা ধরুন — স্থির রাখুন..."); };
+$("redo").onclick = () => {
+  const p = photos.at(-1); if (!p) return arm();
+  send({ type: "drop", sid, pid: p.pid }); photos.pop(); draw();
+  arm(); hud("শেষ ছবিটা বাদ দিলাম — আবার ধরুন");
+};
+if (!navigator.mediaDevices?.getUserMedia) $("camOn").hidden = true;
+
 let lock = null;
 async function wakeLock() {  // keep the screen on while photographing
   try { if (!lock && navigator.wakeLock) { lock = await navigator.wakeLock.request("screen"); lock.onrelease = () => { lock = null; }; } } catch {}
