@@ -46,7 +46,7 @@ const $ = id => document.getElementById(id);
 const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
 const [peerId, key] = location.hash.slice(1).split(".");
-let conn = null, photos = [], sent = 0, waiting = {}, sid = "";
+let conn = null, photos = [], sent = 0, waiting = {}, sid = "", live = false;  // live: computer reads each photo as it comes
 // photos: [{ pid, src, state: "sending" | "reading" | "done" | "error", text }] of the student being photographed
 
 function status(t, cls = "muted") { $("status").className = cls; $("status").textContent = t; }
@@ -75,6 +75,7 @@ function connect() {
     conn.on("data", d => {
       if (d.type === "hello") {
         $("work").hidden = false;
+        live = d.v >= 2;  // an older extension only takes all photos at once on "send"
         status(d.ok ? "✔ কম্পিউটারের সাথে যুক্ত। ছবি তুলুন।" : "✔ যুক্ত, কিন্তু কম্পিউটারে AI-এর সেটিংস দেওয়া নেই (⚙)।", d.ok ? "ok" : "err");
         photos.filter(p => p.state === "sending").forEach(sendPage);  // photos taken while the link was down
         draw();
@@ -107,7 +108,10 @@ function shrink(file) {  // max 2000px JPEG, like the extension
     img.onerror = rej; img.src = URL.createObjectURL(file);
   });
 }
-function sendPage(p) { if (send({ type: "page", sid, pid: p.pid, image: p.src })) { p.state = "reading"; p.text = "📤 গেছে"; } }
+function sendPage(p) {
+  if (!live) { p.state = "ready"; p.text = ""; return; }
+  if (send({ type: "page", sid, pid: p.pid, image: p.src })) { p.state = "reading"; p.text = "📤 গেছে"; }
+}
 async function add(files) {
   if (!sid) sid = Date.now().toString(36);
   for (const f of files) {
@@ -129,9 +133,11 @@ $("cam").onchange = e => { add([...e.target.files]); e.target.value = ""; };
 $("gal").onchange = e => { add([...e.target.files]); e.target.value = ""; };
 $("send").onclick = () => {
   if (!conn?.open || !photos.length) return;
-  photos.filter(p => p.state === "sending").forEach(sendPage);
   waiting[sid] = photos.length;
-  send({ type: "finish", sid, pids: photos.map(p => p.pid) });
+  if (live) {
+    photos.filter(p => p.state === "sending").forEach(sendPage);
+    send({ type: "finish", sid, pids: photos.map(p => p.pid) });
+  } else send({ type: "student", ref: sid, images: photos.map(p => p.src) });  // older extension
   log(`⏳ ${bn(photos.length)}টি ছবি — শেষ করছি...`, sid);
   photos = []; sid = ""; draw();
 };
