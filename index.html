@@ -311,6 +311,8 @@ const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
 function edges(a) { let t = 0; for (let y = 0; y < 64; y++) for (let x = 1; x < 48; x++) t += Math.abs(a[y * 48 + x] - a[y * 48 + x - 1]); return t / (64 * 47); }
 function arm() { armed = true; steadyMs = 0; }
 async function camOn() {
+  try { beep.ctx ||= new AudioContext(); beep.ctx.resume(); } catch {}  // sound needs a tap to be allowed
+  if (stream) stream.getTracks().forEach(t => t.stop());
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: false,
       video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
@@ -382,7 +384,11 @@ let lock = null;
 async function wakeLock() {  // keep the screen on while photographing
   try { if (!lock && navigator.wakeLock) { lock = await navigator.wakeLock.request("screen"); lock.onrelease = () => { lock = null; }; } } catch {}
 }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && photos.length) wakeLock(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (photos.length || stream) wakeLock();
+  if (stream && track?.readyState === "ended") camOn();  // the phone was locked: the camera stops, start it again
+});
 addEventListener("beforeunload", e => { if (photos.length) { e.preventDefault(); e.returnValue = ""; } });
 
 if (peerId && key) { $("app").hidden = false; connect(); draw(); }
