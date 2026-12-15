@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>olmOCR — কম্পিউটার</title>
+<style>
+  :root { --g: #0b6e4f; --g2: #e7f4ee; --r: #b00020; --ink: #1d2330; --mut: #667085; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, "Noto Sans Bengali", sans-serif; background: #f2f4f7; color: var(--ink); }
+  header { background: var(--g); color: #fff; padding: 12px 20px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  header b { font-size: 19px; } header span { opacity: .9; } #live { margin-left: auto; }
+  .urls { background: #fff; margin: 14px 20px 0; padding: 12px 16px; border-radius: 12px; }
+  .urls code { font-size: 17px; background: var(--g2); color: var(--g); padding: 2px 8px; border-radius: 6px; margin-right: 8px; user-select: all; }
+  main { padding: 6px 20px 30px; }
+  .card { background: #fff; border-radius: 12px; margin-top: 14px; display: grid; grid-template-columns: 200px 1fr 1fr; gap: 14px; padding: 14px;
+    box-shadow: 0 1px 3px #0001; border-left: 5px solid var(--g); }
+  .card.reading { border-color: #e8b931; } .card.error { border-color: var(--r); }
+  .card img { width: 100%; border-radius: 8px; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; display: flex; gap: 8px; align-items: center; }
+  .card h3 button { margin-left: auto; font: inherit; font-size: 13px; border: 0; background: #e6eaf0; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-word; background: #f7f8fa; border-radius: 8px; padding: 10px; font-size: 13px; max-height: 420px; overflow: auto; }
+  .muted { color: var(--mut); } .err { color: var(--r); }
+  @media (max-width: 900px) { .card { grid-template-columns: 1fr; } }
+</style></head>
+<body>
+<header><b>olmOCR ক্যামেরা → কম্পিউটার</b><span id="model"></span><span id="live">● সংযোগ হচ্ছে…</span></header>
+<div class="urls">মোবাইলে খুলুন (একই Wi-Fi): <span id="urls"></span>
+  <div class="muted">প্রথমবার "Not secure / Advanced → Proceed" চাপুন — এটা আপনার নিজের কম্পিউটারের সার্টিফিকেট। প্রতিটা ফলাফল <code style="font-size:13px">scans/</code> ফোল্ডারে JSON হিসেবে জমা হয়।</div></div>
+<main id="list"><p class="muted" id="empty">এখনো কোনো পাতা আসেনি। মোবাইলে ছবি তুললে এখানে দেখাবে।</p></main>
+<script>
+const $ = id => document.getElementById(id);
+const pin = new URLSearchParams(location.search).get("pin") || "";
+const q = pin ? "?pin=" + encodeURIComponent(pin) : "";
+const cards = {};
+
+function card(id) {
+  if (cards[id]) return cards[id];
+  $("empty")?.remove();
+  const el = document.createElement("div");
+  el.className = "card reading";
+  el.innerHTML = `<img alt=""><div><h3>ঘর (fields)</h3><pre class="f muted">পড়ছে…</pre></div>
+    <div><h3>পুরো JSON <button>কপি</button></h3><pre class="j"></pre></div>`;
+  el.querySelector("img").src = "api/image/" + id + q;
+  $("list").prepend(el);
+  return cards[id] = el;
+}
+function show(doc) {
+  const el = card(doc.id);
+  el.className = "card";
+  const f = el.querySelector(".f");
+  f.className = "f";
+  f.textContent = Object.keys(doc.fields).length ? JSON.stringify(doc.fields, null, 2)
+    : (doc.tables.length ? JSON.stringify(doc.tables, null, 2) : doc.text || "(লেখা পাওয়া যায়নি)");
+  const all = JSON.stringify(doc, null, 2);
+  el.querySelector(".j").textContent = all;
+  el.querySelector("button").onclick = e => { navigator.clipboard.writeText(all); e.target.textContent = "✓ কপি হয়েছে"; };
+}
+
+fetch("api/info").then(r => r.json()).then(i => {
+  $("model").textContent = i.model;
+  $("urls").innerHTML = i.phone_urls.map(u => `<code>${u.replace(/[<>&]/g, "")}</code>`).join("");
+});
+fetch("api/scans" + q).then(r => r.ok ? r.json() : []).then(list => list.reverse().forEach(show));
+
+const es = new EventSource("api/events" + q);
+es.onopen = () => $("live").textContent = "● চালু";
+es.onerror = () => $("live").textContent = "○ সংযোগ নেই";
+es.onmessage = m => {
+  const e = JSON.parse(m.data);
+  if (e.type === "reading") card(e.id);
+  if (e.type === "done") show(e.doc);
+  if (e.type === "error") { const el = card(e.id); el.className = "card error"; const f = el.querySelector(".f"); f.className = "f err"; f.textContent = e.error; }
+};
+</script>
+</body></html>
