@@ -33,6 +33,10 @@
   .item pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: auto; background: #f7f8fa;
     padding: 6px; border-radius: 6px; font-size: 12px; }
   .err { color: var(--r); } .muted { color: var(--mut); font-size: 14px; }
+  .stu { display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px;
+    box-shadow: 0 1px 3px #0001; }
+  .stu div { flex: 1; } .stu b { font-size: 18px; } .stu .btn { width: auto; margin: 0; padding: 10px 14px; font-size: 16px; }
+  .chk { margin-top: 4px; font-size: 13px; } .chk li { color: var(--r); }
   .pin { background: #fff; border-radius: 12px; padding: 16px; margin-top: 10px; }
   .pin input { font: inherit; font-size: 22px; width: 100%; padding: 10px; border: 2px solid #dfe3ea; border-radius: 10px; letter-spacing: 4px; }
 </style></head>
@@ -46,6 +50,10 @@
   </div>
 
   <div id="app">
+    <div class="stu" id="stuBar" hidden>
+      <div><b id="stuName"></b><div class="muted" id="stuInfo">এই ছাত্রের সব পাতা (১–৫) তুলুন</div></div>
+      <button class="btn" id="nextStu">পরের ছাত্র →</button>
+    </div>
     <div class="cam" id="cam" hidden>
       <video id="video" playsinline muted autoplay></video>
       <div class="frame"></div><div class="flash" id="flash"></div>
@@ -71,10 +79,26 @@ let stream = null, autoTimer = null, steady = 0, lastSample = null, armed = true
 
 function state(t) { $("state").textContent = t; }
 
+// One student = all pages photographed until "পরের ছাত্র" is pressed
+let form = false, stuNo = +localStorage.getItem("olm-stu-no") || 1, stuId = localStorage.getItem("olm-stu-id") || "";
+const today = () => new Date().toISOString().slice(0, 10).replace(/-/g, "");
+function newStudent(next) {
+  if (!stuId.startsWith(today())) { stuNo = 1; stuId = ""; }  // numbering starts again each day
+  if (next) { stuNo++; stuId = ""; }
+  if (!stuId) stuId = today() + "-" + Math.random().toString(36).slice(2, 7);
+  localStorage.setItem("olm-stu-no", stuNo); localStorage.setItem("olm-stu-id", stuId);
+  $("stuName").textContent = "ছাত্র/ছাত্রী নং " + bn(stuNo);
+  $("stuInfo").textContent = "এই ছাত্রের সব পাতা (১–৫) তুলুন";
+}
+const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
+$("nextStu").onclick = () => { newStudent(true); navigator.vibrate?.(30); };
+
 async function info() {
   try {
     const r = await (await fetch("api/info")).json();
     state(r.model.split("/").pop());
+    form = r.form === "upobritti";
+    if (form) { $("stuBar").hidden = false; newStudent(false); }
     if (r.pin && !pin) { $("pinBox").hidden = false; $("app").hidden = true; }
   } catch { state("কম্পিউটারের সাথে যোগাযোগ নেই"); }
 }
@@ -142,15 +166,27 @@ async function send(blob) {
   $("list").prepend(el);
   const box = el.querySelector("div");
   try {
-    const r = await fetch("api/scan", { method: "POST", headers: { "Content-Type": blob.type || "image/jpeg", "x-pin": pin }, body: blob });
+    const r = await fetch("api/scan", { method: "POST", headers: { "Content-Type": blob.type || "image/jpeg", "x-pin": pin, ...(form ? { "x-student": stuId } : {}) }, body: blob });
     const j = await r.json().catch(() => ({}));
     if (r.status === 403) { localStorage.removeItem("olm-pin"); pin = ""; $("pinBox").hidden = false; throw new Error("PIN ভুল"); }
     if (!r.ok) throw new Error(j.error || j.detail || ("HTTP " + r.status));
     el.className = "item done";
     const n = Object.keys(j.fields).length;
-    box.innerHTML = '<b>✓ কম্পিউটারে পাঠানো হয়েছে</b><span class="muted"></span><pre></pre>';
-    box.querySelector(".muted").textContent = `${n} টি ঘর, ${j.tables.length} টি টেবিল · ${j.id}`;
-    box.querySelector("pre").textContent = JSON.stringify(n ? j.fields : j.text, null, 1);
+    box.innerHTML = '<b>✓ কম্পিউটারে পাঠানো হয়েছে</b><span class="muted"></span><pre></pre><ul class="chk"></ul>';
+    if (j.upobritti) {
+      const u = j.upobritti, rec = j.student_record;
+      box.querySelector("b").textContent = "✓ পাতা " + (u.page ? bn(u.page) : "?") + " — " + bn(Object.keys(u.form).length) + " টি ঘর পাওয়া গেছে";
+      box.querySelector(".muted").textContent = rec ? `ছাত্র নং ${bn(stuNo)}: মোট ${bn(rec.filled)} ঘর` : j.id;
+      box.querySelector("pre").textContent = JSON.stringify(u.form, null, 1);
+      if (rec) {
+        $("stuInfo").textContent = `পাতা: ${rec.pages.map(p => bn(p.page || "?")).join(", ")} · ${bn(rec.filled)} ঘর · ${rec.check.errors.length ? bn(rec.check.errors.length) + " টি সমস্যা" : "সমস্যা নেই"}`;
+        box.querySelector(".chk").innerHTML = rec.check.errors.filter(e => !e.includes("পাওয়া যায়নি")).slice(0, 4)
+          .map(e => "<li>" + e.replace(/[<>&]/g, "") + "</li>").join("");
+      }
+    } else {
+      box.querySelector(".muted").textContent = `${n} টি ঘর, ${j.tables.length} টি টেবিল · ${j.id}`;
+      box.querySelector("pre").textContent = JSON.stringify(n ? j.fields : j.text, null, 1);
+    }
     navigator.vibrate?.([40, 60, 40]);
   } catch (e) {
     el.className = "item error";

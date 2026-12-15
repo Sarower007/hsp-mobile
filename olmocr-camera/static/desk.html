@@ -19,24 +19,78 @@
   .card h3 button { margin-left: auto; font: inherit; font-size: 13px; border: 0; background: #e6eaf0; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
   pre { margin: 0; white-space: pre-wrap; word-break: break-word; background: #f7f8fa; border-radius: 8px; padding: 10px; font-size: 13px; max-height: 420px; overflow: auto; }
   .muted { color: var(--mut); } .err { color: var(--r); }
+  .stu { background: #fff; border-radius: 12px; margin-top: 14px; padding: 14px 16px; box-shadow: 0 1px 3px #0001; border-left: 5px solid var(--g); }
+  .stu.bad { border-color: var(--r); }
+  .stu h2 { margin: 0; font-size: 18px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .stu h2 small { font-weight: 400; color: var(--mut); font-size: 14px; }
+  .stu h2 button, .pg button { font: inherit; font-size: 13px; border: 0; background: #e6eaf0; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  .stu h2 button:first-of-type { margin-left: auto; }
+  .pgs { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+  .pg { position: relative; width: 76px; } .pg img { width: 76px; height: 100px; object-fit: cover; border-radius: 6px; display: block; }
+  .pg span { position: absolute; left: 3px; top: 3px; background: #000a; color: #fff; border-radius: 5px; padding: 0 5px; font-size: 12px; }
+  .pg button { position: absolute; right: 2px; top: 2px; padding: 0 6px; background: #000a; color: #fff; }
+  .msgs li.e { color: var(--r); } .msgs li.w { color: #8a6100; } .msgs { margin: 6px 0; padding-left: 20px; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 4px 24px; }
+  .grp h4 { margin: 10px 0 2px; font-size: 14px; color: var(--g); border-bottom: 1px solid #e3e7ee; }
+  .grp div { display: flex; gap: 8px; font-size: 14px; padding: 1px 0; }
+  .grp div span { color: var(--mut); width: 46%; flex: none; } .grp div.miss b { color: var(--r); font-weight: 400; } .grp div.badv b { color: var(--r); }
+  details { margin-top: 20px; } summary { cursor: pointer; font-weight: 600; }
   @media (max-width: 900px) { .card { grid-template-columns: 1fr; } }
 </style></head>
 <body>
 <header><b>olmOCR ক্যামেরা → কম্পিউটার</b><span id="model"></span><span id="live">● সংযোগ হচ্ছে…</span></header>
 <div class="urls">মোবাইলে খুলুন (একই Wi-Fi): <span id="urls"></span>
   <div class="muted">প্রথমবার "Not secure / Advanced → Proceed" চাপুন — এটা আপনার নিজের কম্পিউটারের সার্টিফিকেট। প্রতিটা ফলাফল <code style="font-size:13px">scans/</code> ফোল্ডারে JSON হিসেবে জমা হয়।</div></div>
-<main id="list"><p class="muted" id="empty">এখনো কোনো পাতা আসেনি। মোবাইলে ছবি তুললে এখানে দেখাবে।</p></main>
+<main>
+  <div id="students"></div>
+  <p class="muted" id="empty">এখনো কোনো পাতা আসেনি। মোবাইলে ছবি তুললে এখানে দেখাবে।</p>
+  <details id="pagesBox"><summary>প্রতিটা পাতার olmOCR লেখা ও JSON</summary><div id="list"></div></details>
+</main>
 <script>
 const $ = id => document.getElementById(id);
 const pin = new URLSearchParams(location.search).get("pin") || "";
 const q = pin ? "?pin=" + encodeURIComponent(pin) : "";
-const cards = {};
+const cards = {}, stuCards = {};
+let L = { columns: [], labels: {} };
+const REQUIRED = ["birth_reg_no", "student_dob", "student_name_bn", "student_name_en", "gender", "class", "roll", "father_name_bn",
+  "mother_name_bn", "guardian_type", "guardian_mobile", "payment_holder", "payment_channel", "eiin", "pres_division", "pres_district", "pres_upazila", "board_reg_no"];
+const GROUPS = [["শিক্ষার্থী", c => !/^(father|mother|guardian|payment|bank|account|mobile|perm|pres|institution|eiin|q\d)/.test(c)],
+  ["পিতা", c => c.startsWith("father")], ["মাতা", c => c.startsWith("mother")],
+  ["অভিভাবক ও পেমেন্ট", c => /^(guardian|payment|bank|account|mobile)/.test(c)], ["স্থায়ী ঠিকানা", c => c.startsWith("perm")],
+  ["বর্তমান ঠিকানা", c => c.startsWith("pres")], ["প্রতিষ্ঠান", c => /^(institution|eiin)/.test(c)], ["আর্থিক অবস্থা (প্রশ্ন ০১–২৯)", c => /^q\d/.test(c)]];
+const esc = t => String(t ?? "").replace(/[<>&"]/g, ch => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" })[ch]);
+const bn = n => String(n).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d]);
+
+function showStudent(r) {
+  $("empty")?.remove();
+  let el = stuCards[r.student];
+  if (!el) { el = stuCards[r.student] = document.createElement("div"); }
+  $("students").prepend(el);
+  const f = r.form, bad = new Set(r.check.bad), name = f.student_name_bn || f.student_name_en || r.student;
+  el.className = "stu" + (r.check.errors.length ? " bad" : "");
+  el.innerHTML = `<h2>${esc(name)} <small>${f.class ? "শ্রেণি " + bn(f.class) : ""} ${f.roll ? "· রোল " + bn(f.roll) : ""} · ${bn(r.filled)} ঘর · ${esc(r.student)}</small>
+      <button data-a="json">JSON কপি</button><button data-a="dl">JSON ফাইল</button></h2>
+    <div class="pgs">${r.pages.map(p => `<div class="pg"><img src="api/image/${esc(p.id)}${q}"><span>পাতা ${bn(p.page || "?")}</span>
+      <button title="এই পাতা বাদ দিন" data-del="${esc(p.id)}">×</button></div>`).join("")}</div>
+    <ul class="msgs">${r.check.errors.map(e => `<li class="e">${esc(e)}</li>`).join("")}${r.check.warnings.concat(r.conflicts || []).map(e => `<li class="w">${esc(e)}</li>`).join("")}</ul>
+    <div class="grid">${GROUPS.map(([g, test]) => `<div class="grp"><h4>${g}</h4>${L.columns.filter(test).map(c =>
+      `<div class="${!f[c] && REQUIRED.includes(c) ? "miss" : ""}${bad.has(c) ? " badv" : ""}"><span>${esc(L.labels[c] || c)}</span><b>${f[c] ? esc(f[c]) : "—"}</b></div>`).join("")}</div>`).join("")}</div>`;
+  const json = JSON.stringify(r, null, 2);
+  el.querySelector('[data-a="json"]').onclick = e => { navigator.clipboard.writeText(JSON.stringify(f, null, 2)); e.target.textContent = "✓ কপি"; };
+  el.querySelector('[data-a="dl"]').onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([json], { type: "application/json" })); a.download = r.student + ".json"; a.click(); };
+  el.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    if (!confirm("এই পাতাটা এই ছাত্রের ফরম থেকে বাদ দেবেন?")) return;
+    const res = await fetch(`api/students/${encodeURIComponent(r.student)}/pages/${encodeURIComponent(b.dataset.del)}${q}`, { method: "DELETE" });
+    if (res.ok) showStudent(await res.json());
+  });
+}
 
 function card(id) {
   if (cards[id]) return cards[id];
   $("empty")?.remove();
   const el = document.createElement("div");
   el.className = "card reading";
+
   el.innerHTML = `<img alt=""><div><h3>ঘর (fields)</h3><pre class="f muted">পড়ছে…</pre></div>
     <div><h3>পুরো JSON <button>কপি</button></h3><pre class="j"></pre></div>`;
   el.querySelector("img").src = "api/image/" + id + q;
@@ -57,8 +111,11 @@ function show(doc) {
 
 fetch("api/info").then(r => r.json()).then(i => {
   $("model").textContent = i.model;
+  if (i.form !== "upobritti") $("pagesBox").open = true;
   $("urls").innerHTML = i.phone_urls.map(u => `<code>${u.replace(/[<>&]/g, "")}</code>`).join("");
 });
+fetch("api/labels").then(r => r.json()).then(l => { L = l; return fetch("api/students" + q); })
+  .then(r => r.ok ? r.json() : []).then(list => list.reverse().forEach(showStudent));
 fetch("api/scans" + q).then(r => r.ok ? r.json() : []).then(list => list.reverse().forEach(show));
 
 const es = new EventSource("api/events" + q);
@@ -68,6 +125,7 @@ es.onmessage = m => {
   const e = JSON.parse(m.data);
   if (e.type === "reading") card(e.id);
   if (e.type === "done") show(e.doc);
+  if (e.type === "student") showStudent(e.student);
   if (e.type === "error") { const el = card(e.id); el.className = "card error"; const f = el.querySelector(".f"); f.className = "f err"; f.textContent = e.error; }
 };
 </script>

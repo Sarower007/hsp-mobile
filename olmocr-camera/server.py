@@ -35,6 +35,8 @@ from PIL import Image, ImageOps
 from olmocr.prompts import PageResponse, build_no_anchoring_v4_yaml_prompt
 from olmocr.train.front_matter import FrontMatterParser
 
+import upobritti
+
 log = logging.getLogger("olmocr-camera")
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
@@ -210,6 +212,9 @@ def make_app(cfg) -> FastAPI:
     out_dir = Path(cfg.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     listeners: set[asyncio.Queue] = set()
+    stu_dir = out_dir / "students"
+    stu_dir.mkdir(exist_ok=True)
+    stu_lock = asyncio.Lock()
     busy = asyncio.Semaphore(cfg.parallel)
     client = httpx.AsyncClient(timeout=httpx.Timeout(cfg.timeout, connect=10))
 
@@ -231,7 +236,7 @@ def make_app(cfg) -> FastAPI:
 
     @app.get("/api/info")
     async def info(request: Request):
-        return {"model": cfg.model, "server": cfg.server, "pin": bool(cfg.pin), "phone_urls": cfg.phone_urls}
+        return {"model": cfg.model, "server": cfg.server, "form": cfg.form, "pin": bool(cfg.pin), "phone_urls": cfg.phone_urls}
 
     @app.post("/api/scan")
     async def scan(request: Request):
@@ -255,10 +260,21 @@ def make_app(cfg) -> FastAPI:
                 publish({"type": "error", "id": sid, "error": str(e)})
                 return JSONResponse({"id": sid, "error": str(e)}, status_code=502)
         doc = {"id": sid, "time": dt.datetime.now().isoformat(timespec="seconds"), "image": f"{sid}.jpg", **result}
+        student = re.sub(r"[^\w-]", "", request.headers.get("x-student", ""))[:40]
+        if cfg.form == "upobritti":
+            doc["upobritti"] = upobritti.extract(result["text"])
+            if student:
+                doc["student"] = student
         (out_dir / f"{sid}.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
         with open(out_dir / "all.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(doc, ensure_ascii=False) + "\n")
         publish({"type": "done", "doc": doc})
+        if "upobritti" in doc and student:
+            async with stu_lock:
+                rec = update_student(stu_dir, student, doc)
+                write_csv(stu_dir, out_dir / "students.csv")
+            doc["student_record"] = rec
+            publish({"type": "student", "student": rec})
         if cfg.forward:
             asyncio.create_task(forward(client, cfg.forward, doc))
         return doc
@@ -268,6 +284,32 @@ def make_app(cfg) -> FastAPI:
         check_key(request)
         files = sorted(out_dir.glob("*.json"), reverse=True)[:100]
         return [json.loads(p.read_text(encoding="utf-8")) for p in files]
+
+    @app.get("/api/students")
+    async def students(request: Request):
+        check_key(request)
+        files = sorted(stu_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:200]
+        return [json.loads(p.read_text(encoding="utf-8")) for p in files]
+
+    @app.delete("/api/students/{student}/pages/{sid}")
+    async def drop_page(student: str, sid: str, request: Request):
+        """Take a wrongly photographed page out of a student's form."""
+        check_key(request)
+        p = stu_dir / f"{student}.json"
+        if not re.fullmatch(r"[\w-]+", student) or not p.exists():
+            raise HTTPException(404)
+        async with stu_lock:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+            rec["pages"] = [x for x in rec["pages"] if x["id"] != sid]
+            rec = finish_student(rec)
+            p.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_csv(stu_dir, out_dir / "students.csv")
+        publish({"type": "student", "student": rec})
+        return rec
+
+    @app.get("/api/labels")
+    async def labels():
+        return {"columns": upobritti.COLUMNS, "labels": upobritti.LABELS}
 
     @app.get("/api/image/{sid}")
     async def image(sid: str, request: Request):
@@ -298,6 +340,40 @@ def make_app(cfg) -> FastAPI:
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     return app
+
+
+def finish_student(rec: dict) -> dict:
+    form, notes = upobritti.merge(rec["pages"])
+    rec["form"], rec["conflicts"] = form, notes
+    rec["check"] = upobritti.check(form)
+    rec["filled"] = f"{len(form)}/{len(upobritti.COLUMNS)}"
+    rec["updated"] = dt.datetime.now().isoformat(timespec="seconds")
+    return rec
+
+
+def update_student(stu_dir: Path, student: str, doc: dict) -> dict:
+    """All pages photographed for one student -> one form (scans/students/<student>.json)."""
+    p = stu_dir / f"{student}.json"
+    rec = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"student": student, "pages": []}
+    rec["pages"].append({"id": doc["id"], "page": doc["upobritti"]["page"], "form": doc["upobritti"]["form"]})
+    rec["pages"].sort(key=lambda x: (x["page"] if x["page"].isdigit() else "9" + x["page"], x["id"]))
+    rec = finish_student(rec)
+    p.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    return rec
+
+
+def write_csv(stu_dir: Path, path: Path):
+    """students.csv: one row per student, the extension's column names (opens in Excel)."""
+    import csv
+    recs = sorted((json.loads(p.read_text(encoding="utf-8")) for p in stu_dir.glob("*.json")), key=lambda r: r["student"])
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["student", "pages", "errors"] + upobritti.COLUMNS)
+        for r in recs:
+            w.writerow([r["student"], ",".join(x["page"] or "?" for x in r["pages"]), " | ".join(r["check"]["errors"])]
+                       + [r["form"].get(c, "") for c in upobritti.COLUMNS])
+    tmp.replace(path)
 
 
 async def forward(client: httpx.AsyncClient, url: str, doc: dict):
@@ -368,6 +444,8 @@ def main():
     ap.add_argument("--pin", default=None, help="optional PIN the phone must enter")
     ap.add_argument("--forward", default=None, help="also POST each JSON result to this URL")
     ap.add_argument("--parallel", type=int, default=4, help="pages read at the same time")
+    ap.add_argument("--form", default="upobritti", choices=["upobritti", "none"],
+                    help="upobritti: also take out the stipend form's fields; none: only text/fields/tables")
     ap.add_argument("--timeout", type=float, default=180, help="seconds to wait for one olmOCR answer")
     ap.add_argument("--http", action="store_true", help="plain http (camera then works only on localhost)")
     cfg = ap.parse_args()
