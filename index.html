@@ -264,6 +264,9 @@ function drawWho() {
 }
 const same = (a, b) => a.replace(/\s/g, "").slice(0, 4) === b.replace(/\s/g, "").slice(0, 4);  // names read from different pages differ a little
 function afterRead(p) {
+  const twice = String(p.page || "").split(/[,\s]+/).filter(k => /^\d$/.test(k))
+    .find(k => photos.some(o => o !== p && String(o.page || "").split(/[,\s]+/).includes(k)));
+  if (twice) return `⚠ পাতা ${bn(twice)} দুবার তোলা হয়েছে (ক্ষতি নেই, চাইলে একটা ✕ দিয়ে মুছুন) · পরের পাতা ধরুন`;
   const g = got(), left = ["1", "2", "3", "4", "5"].filter(k => !g.has(k));
   const what = String(p.page || "").split(/[,\s]+/).map(k => (KINDS.find(x => x[0] === k) || [])[1]).filter(Boolean).join(" + ") || "পাতা";
   if (!left.length) return `✔ ${what} পড়া হয়েছে · ৫টি পাতাই হয়েছে! জন্ম নিবন্ধন/NID থাকলে ধরুন, নইলে নিচে ✔ শেষ`;
@@ -294,7 +297,8 @@ $("send").onclick = () => {
   arm(); say("✔ পাঠানো হয়েছে · এবার পরের শিক্ষার্থীর পাতা ১ ধরুন");
 };
 // ================= 📹 live camera: a page held still in the frame is photographed by itself =================
-let stream = null, track = null, loop = 0, prev = null, lastShot = null, armed = true, steadyMs = 0, shooting = false;
+let shotAt = 0, stream = null, track = null, loop = 0, prev = null, lastShot = null, armed = true, steadyMs = 0, shooting = false, moved = 0;
+const STILL = 6, MOVE = 15, CHANGED = 10;  // frame differences (0-255): a hand-held phone shakes a little; turning a page moves a lot
 const STEP = 200, HOLD = 1200;  // ms between checks; how long the page must stay still
 const small = document.createElement("canvas"); small.width = 48; small.height = 64;
 const sctx = small.getContext("2d", { willReadFrequently: true });
@@ -309,7 +313,7 @@ function sample() {  // the frame as 48x64 grey values
 const diff = (a, b) => { let t = 0; for (let i = 0; i < a.length; i++) t += Math.abs(a[i] - b[i]); return t / a.length; };
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
 function edges(a) { let t = 0; for (let y = 0; y < 64; y++) for (let x = 1; x < 48; x++) t += Math.abs(a[y * 48 + x] - a[y * 48 + x - 1]); return t / (64 * 47); }
-function arm() { armed = true; steadyMs = 0; }
+function arm() { armed = true; steadyMs = 0; moved = 0; }
 async function camOn() {
   try { beep.ctx ||= new AudioContext(); beep.ctx.resume(); } catch {}  // sound needs a tap to be allowed
   if (stream) stream.getTracks().forEach(t => t.stop());
@@ -330,9 +334,10 @@ function camOff() {
 }
 function tick() {
   if (!stream || shooting || !$("video").videoWidth || !conn?.open) return;
-  const g = sample(), still = prev && diff(g, prev) < 3.5; prev = g;
-  if (!armed) {  // after a photo: wait until a different page is in the frame
-    if (lastShot && diff(g, lastShot) > 14) { arm(); hud("নতুন পাতা — স্থির রাখুন..."); }
+  const g = sample(), motion = prev ? diff(g, prev) : 99, still = motion < STILL; prev = g;
+  if (!armed) {  // after a photo: wait until the page was taken away / turned, or a different page is in the frame
+    if (Date.now() - shotAt > 1500) moved = Math.max(moved, motion);  // the camera may jump right after a photo
+    if (moved > MOVE || lastShot && diff(g, lastShot) > CHANGED) { arm(); hud("নতুন পাতা — স্থির রাখুন..."); }
     return;
   }
   const paper = mean(g) > 80 && edges(g) > 4;  // bright, with writing on it
@@ -345,7 +350,7 @@ function tick() {
 }
 async function shoot() {
   if (!stream || shooting) return;
-  shooting = true; armed = false; steadyMs = 0; $("meter").style.width = "0"; $("camView").classList.remove("steady");
+  shooting = true; armed = false; steadyMs = 0; moved = 0; shotAt = Date.now(); $("meter").style.width = "0"; $("camView").classList.remove("steady");
   $("flash").classList.add("on"); setTimeout(() => $("flash").classList.remove("on"), 60); beep(1);
   try {
     let blob = null;
@@ -354,7 +359,7 @@ async function shoot() {
       const v = $("video"), c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
       c.getContext("2d").drawImage(v, 0, 0); blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.92));
     }
-    lastShot = sample();
+    lastShot = sample(); shotAt = Date.now();
     hud(`📤 ছবি ${bn(photos.length + 1)} গেল — পড়া হচ্ছে · পরের পাতা ধরুন`);
     await add([blob]);
   } finally { shooting = false; }
